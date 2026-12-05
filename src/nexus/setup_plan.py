@@ -61,6 +61,22 @@ def _validate_parameters(data: bytes, name: str) -> None:
         for key, value in declarations.items()
     ):
         raise ValueError(f"Expected a parameter declaration map for {name}")
+    for declaration in declarations.values():
+        if declaration.get("type") != "string":
+            raise ValueError(f"Unsupported parameter type for {name}: expected string")
+        required = declaration.get("required")
+        if required is not True and required is not False:
+            raise ValueError(
+                f"Invalid parameter required flag for {name}: expected boolean"
+            )
+        if "allowedValues" in declaration:
+            allowed = declaration["allowedValues"]
+            if not isinstance(allowed, list) or any(
+                not isinstance(value, str) for value in allowed
+            ):
+                raise ValueError(
+                    f"Invalid parameter allowedValues for {name}: expected strings"
+                )
 
 
 def _render_skill(data: bytes, name: str) -> bytes:

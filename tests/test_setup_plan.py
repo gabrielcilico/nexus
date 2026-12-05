@@ -33,8 +33,10 @@ def init(root):
     return root
 
 
-def commit(root):
+def commit(root, *, executable=None):
     git(root, "add", ".")
+    if executable is not None:
+        git(root, "update-index", "--chmod=+x", executable)
     git(
         root,
         "-c",
@@ -159,7 +161,33 @@ def test_rejects_invalid_parameter_declarations(trees, content):
 
 
 @pytest.mark.parametrize(
-    "issue", ["helper", "missing", "executable", "dynamic", "fenced", "permissions"]
+    "content, field",
+    [
+        (b'{"mode":{"required":false}}', "type"),
+        (b'{"mode":{"type":1,"required":false}}', "type"),
+        (b'{"mode":{"type":"integer","required":false}}', "type"),
+        (b'{"mode":{"type":"string"}}', "required"),
+        (b'{"mode":{"type":"string","required":"false"}}', "required"),
+        (b'{"mode":{"type":"string","required":0}}', "required"),
+        (
+            b'{"mode":{"type":"string","required":false,"allowedValues":"text"}}',
+            "allowedValues",
+        ),
+        (
+            b'{"mode":{"type":"string","required":false,"allowedValues":["text",1]}}',
+            "allowedValues",
+        ),
+    ],
+)
+def test_rejects_semantically_invalid_parameter_declarations(trees, content, field):
+    source, project = trees
+    package(source, parameters=content)
+    with pytest.raises(ValueError, match=rf"parameter.*{field}"):
+        build_plan(source, commit(source), project, ["sample-task"])
+
+
+@pytest.mark.parametrize(
+    "issue", ["helper", "missing", "dynamic", "fenced", "permissions"]
 )
 def test_rejects_unsupported_package_content(trees, issue):
     source, project = trees
@@ -175,9 +203,20 @@ def test_rejects_unsupported_package_content(trees, issue):
         (folder / "helper.sh").write_bytes(b"synthetic helper")
     if issue == "missing":
         (folder / "SKILL.md").unlink()
-    if issue == "executable":
-        git(source, "add", ".")
-        git(source, "update-index", "--chmod=+x", "core/skills/sample-task/SKILL.md")
     with pytest.raises(ValueError, match="Unsupported|Missing|Dynamic|metadata"):
         build_plan(source, commit(source), project, ["sample-task"])
+    assert not (project / ".claude").exists()
+
+
+def test_rejects_committed_executable_skill(trees):
+    source, project = trees
+    git(source, "config", "core.filemode", "true")
+    folder = package(source, parameters=PARAMETERS)
+    skill = (folder / "SKILL.md").relative_to(source).as_posix()
+    revision = commit(source, executable=skill)
+
+    entry = git(source, "ls-tree", revision, "--", skill)
+    assert entry.split()[:2] == ["100755", "blob"], entry
+    with pytest.raises(ValueError, match="Unsupported file"):
+        build_plan(source, revision, project, ["sample-task"])
     assert not (project / ".claude").exists()

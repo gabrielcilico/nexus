@@ -11,6 +11,15 @@ present as a tree. The plan contains the consumer root, revision, immutable file
 bytes, relative destinations, and digests. Each selected destination must be
 vacant. The plan is read-only and represents creations only.
 
+The parameter reader checks the machine-facing fields demonstrated by CFG-001
+at Toolkit commit `bf203f6e487a9e839dfec1e516e8531aa42713f0`. Each declaration
+requires `type` equal to `string` and a boolean `required` flag.
+`allowedValues`, when present, must be an array of strings. The reader
+preserves the original bytes. Parameter key syntax, descriptive fields, example
+membership, enum cardinality and uniqueness, and validation of configured
+values are deferred. Agree on additional type tokens, defaults, and constraints
+with the Toolkit before the interactive parameter engine uses them.
+
 Reconcile the separate foundation hardening work before changing the lifecycle.
 The native provider pilot should check name shadowing by personal or enterprise
 skills and confirm `/skills` discovery separately from model execution. Escape
@@ -18,44 +27,93 @@ control characters when displaying catalog text in the interactive preview.
 
 ## Stage 2 proposal: multi-file state
 
-Keep the current `installation.json` and checkout lock. Treat records without a
-version as v1 and add an explicit `version: 2` to the new format. Validate the
-entire record before use and stop on unknown versions, invalid transitions, or
-content hash mismatches. Preserve `current`, `previous`, and `pending`. Each
-snapshot in v2 maps validated skill IDs to package records with source revision
-and a map restricted to `SKILL.md` and `parameters.json`. Every managed file
-stores bytes and their digest. Paths are always derived by the Claude adapter.
+### Compatibility and migration
 
-Migrate v1 under the checkout lock. A v1 entry maps to a package containing
-`SKILL.md` with the old text, hash, and snapshot revision. Preserve both current
-and previous snapshots, including an unknown legacy revision. Verify the v1
-record and finish any v1 pending action through a matching explicit retry using
-the recorded bytes before attempting migration. Write the converted manifest
-atomically after validating the entire replacement. A failed replacement leaves
-the v1 state readable. Legacy commands must continue to operate on managed
-packages through the updated engine. Older Nexus binaries must not be used on
-converted state. Verify the currently published reader fails closed when given
-the proposed v2 layout before approving the final schema.
+Keep `installation.json` and the existing checkout lock. Recognize v1 by its
+strict unversioned shape. Use a disjoint v2 envelope with exactly `version: 2`
+and `state`, with `current`, `previous`, and `pending` nested inside `state`.
+Reject unknown versions, invalid transitions, duplicate keys, or hash
+mismatches before any managed write. In each snapshot, map validated skill IDs
+to packages with a source revision and a file map restricted to `SKILL.md`
+and `parameters.json`. Store bytes and digests per file. Derive paths through
+the Claude Code adapter.
 
-Build plan operations against the observed manifest and destination states.
-Updating a selected package preserves unrelated packages. Removing an optional
-file or an explicitly deselected managed package requires a visible removal in
-the preview. A directory with unmanaged files is never implicitly adopted.
-After confirmation, acquire the lock and repeat preflight checks for every
-affected target. A changed precondition invalidates approval. Journal the
-approved transition before writing any file. Use atomic replacement per file.
-On retry, only the before and after hashes or expected absence are valid. Skip
-completed operations and stop on external edits. Retry from the journal without
-the catalog. Publish the next snapshot only after verifying all destinations.
-Rollback creates a journaled transition to the previous snapshot and uses the
-same checks. A first install can be reversed through uninstall.
+The hardened v1 reader rejects this envelope during schema validation. The
+current main reader parses JSON without schema validation. Its mutations
+access the missing top-level `pending` key before any managed write, and
+status accesses the missing `current` key. It may create or acquire the lock
+and report a `KeyError`, but must leave managed files and the manifest intact.
+Adding a version to the existing top-level shape would leave the older reader
+able to enter its mutation path. Require compatibility tests against both old
+readers before shipping v2. Keep legacy CLI entry points working through the
+new engine. Binary downgrade against converted state is unsupported.
+In an isolated Windows fixture, `status` and `uninstall` on main `9199017`
+raised `KeyError` and the hardened reader at `8a0d6b3` rejected the manifest.
+Both left the fixture manifest and surviving skill file byte-for-byte intact.
+
+Migrate under the checkout lock on a confirmed mutation that needs v2.
+Read-only commands can project v1 into the internal model in memory. Validate
+the complete v1 record and convert both `current` and `previous` entries to
+packages containing one `SKILL.md` with identical bytes and hash and the
+snapshot's revision. Preserve null revisions and a null previous snapshot.
+A non-null v1 `pending` blocks conversion. Finish it with the matching legacy
+command and the recorded bytes, verify the result, then require a fresh
+preview before moving to v2. Keep an invalid or ambiguous pending record for
+recovery from a trusted backup. Atomically replace the validated converted
+manifest. After interruption around replacement, validate the manifest on
+disk and dispatch by its observed format. Conversion changes no project files.
+
+### Transition and recovery
+
+Plan against the observed manifest and destination states. Updating selected
+packages preserves unrelated packages. Preview optional-file removals and
+explicit managed-package removals. Never implicitly adopt an unmanaged
+destination. After confirmation, acquire the lock and revalidate the manifest
+and every affected path. A changed precondition invalidates approval.
+
+| State | Record and recovery behavior |
+| --- | --- |
+| Idle | `pending` is null. No target mutation occurs until the new record is written. |
+| Applying | `pending` holds the approved action, before and after states, and direction `forward`. Leave `current` and `previous` unchanged. Preflight all affected paths. Each must match the before or after state, including expected absence. Apply only remaining operations. Retry after interruption before the first write, between files, or after the last write using the recorded bytes. |
+| Reversing | Require separate confirmation and preflight the same paths. Persist direction `reverse` before touching a target. Restore only files that match a recorded state. Once recorded, reverse direction survives interruption. A forward retry cannot switch it back. |
+| Finalizing | Verify affected paths against the selected direction. Forward completion atomically publishes `current = after`, `previous = before`, and `pending = null`. Reverse completion clears `pending` and retains the original snapshots. A retry after project writes and before finalization verifies the converged targets and commits the record. |
+
+Any mismatch blocks the attempt before further writes. Preserve the record
+and report affected paths without exposing private contents. The user can
+restore a recorded state and retry. Reversing a creation removes only an
+exact recorded after-state file. Reversing a deletion restores only to a
+vacant target. Preserve unrelated files and directories in both directions.
+Rollback of a completed operation uses `previous` in a separately journaled
+transition.
+
+### Checkout ownership and durability
+
+`installation_data(project)` uses `installations/<project-key>` under the data
+root. `project_data(project, domain)` uses
+`domains/<domain>/projects/<project-key>`. The key hashes the normalized
+canonical checkout path. Keep one manifest and lock per checkout within the
+shared data root, across domains. Domains scope private preferences. They
+cannot own independent copies of the same Claude project destinations and
+provide no OS access separation. Separate OS accounts or `NEXUS_DATA_DIR`
+values use separate locks and state. They must avoid concurrent operations on
+the same checkout.
+
+Reuse same-directory temporary files, file flush and `fsync`, and atomic
+replacement per file. The lock coordinates cooperating processes sharing a
+state location. External editors remain outside that lock. The journal supports
+process interruption recovery when its writes survive. The current primitives
+provide no multi-file atomicity, parent-directory synchronization, or portable
+power-loss guarantee for replacement or deletion. If an expected record is
+missing, invalid, or disagrees with both recorded states, preserve surviving
+files for manual recovery. A matching hash alone does not establish ownership.
 
 ## Stage 3 proposal: private native instructions and profiles
 
 With separate explicit consent, add one identifiable managed block to the
 project-root `CLAUDE.local.md`. Require Git to confirm that the path is ignored
 and untracked before previewing a write and immediately before writing or
-resuming one. Also confirm a regular unlinked destination inside the project.
+resuming one. A failed index or ignore inspection cannot establish privacy.
+Also confirm a regular unlinked destination inside the project.
 Reject ambiguous markers, unmanaged conflicting values, and a modified managed
 block. Preserve all bytes outside the block. A tracked or nonignored destination
 blocks this write. The user can independently authorize a local exclusion such
