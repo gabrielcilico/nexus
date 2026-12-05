@@ -48,22 +48,37 @@ COMMAND = re.compile(
 
 
 def git(project: Path, *args: str) -> str:
+    output = git_output(project, *args)
+    return (
+        output.decode("utf-8", errors="replace").strip() if output is not None else ""
+    )
+
+
+def git_output(project: Path, *args: str) -> bytes | None:
     environment = {
         key: value
         for key, value in os.environ.items()
         if not key.upper().startswith("GIT_")
     }
     environment["GIT_OPTIONAL_LOCKS"] = "0"
+    environment["GIT_NO_LAZY_FETCH"] = "1"
     result = subprocess.run(
-        ["git", "--no-pager", "-c", "core.fsmonitor=false", "-C", str(project), *args],
+        [
+            "git",
+            "--no-pager",
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-C",
+            str(project),
+            *args,
+        ],
         capture_output=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=10,
         env=environment,
         check=False,
     )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    return result.stdout if result.returncode == 0 else None
 
 
 def project_root(path: Path) -> Path:
