@@ -47,7 +47,7 @@ COMMAND = re.compile(
 )
 
 
-def _run_git(project: Path, *args: str) -> bytes | None:
+def git_output(project: Path, *args: str) -> bytes | None:
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -77,7 +77,7 @@ def _run_git(project: Path, *args: str) -> bytes | None:
 
 
 def git(project: Path, *args: str, require_success: bool = False) -> str:
-    output = _run_git(project, *args)
+    output = git_output(project, *args)
     if output is None and require_success:
         raise ValueError("Git could not verify the source checkout")
     return (
@@ -86,10 +86,10 @@ def git(project: Path, *args: str, require_success: bool = False) -> str:
 
 
 def git_blob(project: Path, object_name: str, max_size: int) -> bytes | None:
-    size = _run_git(project, "cat-file", "-s", object_name)
+    size = git_output(project, "cat-file", "-s", object_name)
     if size is None or not size.strip().isdigit() or int(size) > max_size:
         return None
-    return _run_git(project, "cat-file", "blob", object_name)
+    return git_output(project, "cat-file", "blob", object_name)
 
 
 def project_root(path: Path) -> Path:
