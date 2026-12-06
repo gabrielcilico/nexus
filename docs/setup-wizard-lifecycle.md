@@ -38,8 +38,9 @@ to packages with a source revision and a file map restricted to `SKILL.md`
 and `parameters.json`. Store bytes and digests per file. Derive paths through
 the Claude Code adapter.
 
-The hardened v1 reader rejects this envelope during schema validation. The
-current main reader parses JSON without schema validation. Its mutations
+The hardened v1 reader on main (since merge `f8ad563`) rejects this envelope
+during schema validation. The earlier reader at `9199017` parses JSON without
+schema validation. Its mutations
 access the missing top-level `pending` key before any managed write, and
 status accesses the missing `current` key. It may create or acquire the lock
 and report a `KeyError`, but must leave managed files and the manifest intact.
@@ -47,7 +48,7 @@ Adding a version to the existing top-level shape would leave the older reader
 able to enter its mutation path. Require compatibility tests against both old
 readers before shipping v2. Keep legacy CLI entry points working through the
 new engine. Binary downgrade against converted state is unsupported.
-In an isolated Windows fixture, `status` and `uninstall` on main `9199017`
+In an isolated Windows fixture, `status` and `uninstall` at `9199017`
 raised `KeyError` and the hardened reader at `8a0d6b3` rejected the manifest.
 Both left the fixture manifest and surviving skill file byte-for-byte intact.
 
